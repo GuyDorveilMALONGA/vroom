@@ -6,3 +6,159 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserType {
+  rider
+  driver
+  admin
+  operator
+}
+
+enum UserStatus {
+  active
+  suspended
+  blocked
+}
+
+enum DriverStatus {
+  drafted
+  pending_documents
+  pending_review
+  approved
+  active
+  suspended
+  blocked
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String     @id @default(uuid()) @db.Uuid
+  phone         String     @unique @db.Text
+  email         String?    @unique @db.Text
+  password_hash String?    @db.Text
+  type          UserType
+  status        UserStatus @default(active)
+  created_at    DateTime   @default(now()) @db.Timestamptz(3)
+  updated_at    DateTime   @updatedAt @db.Timestamptz(3)
+
+  rider_profile    RiderProfile?
+  driver_profile   DriverProfile?  @relation("UserDriverProfile")
+  approved_drivers DriverProfile[] @relation("DriverApprovedBy")
+  admin_user       AdminUser?
+  refresh_tokens   RefreshToken[]
+  audit_events     AuditEvent[]
+
+  @@map("users")
+}
+
+model RiderProfile {
+  id             String   @id @default(uuid()) @db.Uuid
+  user_id        String   @unique @db.Uuid
+  full_name      String?  @db.Text
+  preferred_lang String   @default("fr") @db.Text
+  created_at     DateTime @default(now()) @db.Timestamptz(3)
+  updated_at     DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@map("rider_profiles")
+}
+
+model DriverProfile {
+  id            String       @id @default(uuid()) @db.Uuid
+  user_id       String       @unique @db.Uuid
+  full_name     String       @db.Text
+  date_of_birth DateTime?    @db.Date
+  status        DriverStatus @default(drafted)
+  approved_at   DateTime?    @db.Timestamptz(3)
+  approved_by   String?      @db.Uuid
+  fleet_label   String?      @db.Text
+  created_at    DateTime     @default(now()) @db.Timestamptz(3)
+  updated_at    DateTime     @updatedAt @db.Timestamptz(3)
+
+  user     User  @relation("UserDriverProfile", fields: [user_id], references: [id])
+  approver User? @relation("DriverApprovedBy", fields: [approved_by], references: [id])
+
+  @@index([status])
+  @@map("driver_profiles")
+}
+
+model AdminUser {
+  id           String   @id @default(uuid()) @db.Uuid
+  user_id      String   @unique @db.Uuid
+  display_name String   @db.Text
+  permissions  String[]
+  created_at   DateTime @default(now()) @db.Timestamptz(3)
+  updated_at   DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@map("admin_users")
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+model OtpChallenge {
+  id          String    @id @default(uuid()) @db.Uuid
+  phone       String    @db.Text
+  // HMAC-SHA256(otp_plaintext, OTP_SECRET) - never stored in clear
+  code_hash   String    @db.Text
+  expires_at  DateTime  @db.Timestamptz(3)
+  attempts    Int       @default(0)
+  consumed    Boolean   @default(false)
+  consumed_at DateTime? @db.Timestamptz(3)
+  created_at  DateTime  @default(now()) @db.Timestamptz(3)
+
+  // Index rate-limit: COUNT(phone, 1h)
+  @@index([phone, created_at(sort: Desc)])
+  // Partial index WHERE consumed = false gere manuellement dans la migration SQL
+  @@map("otp_challenges")
+}
+
+model RefreshToken {
+  // id = token_id (public selector) - client format: rt_<id>.<secret_random>
+  id          String    @id @default(uuid()) @db.Uuid
+  user_id     String    @db.Uuid
+  // argon2id(secret_random_256bits) - never stored in clear
+  secret_hash String    @db.Text
+  expires_at  DateTime  @db.Timestamptz(3)
+  revoked_at  DateTime? @db.Timestamptz(3)
+  device_hint String?   @db.Text
+  created_at  DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Audit (append-only - UPDATE and DELETE blocked by SQL trigger in migration)
+// ---------------------------------------------------------------------------
+
+model AuditEvent {
+  id            BigInt   @id @default(autoincrement())
+  type          String   @db.Text
+  actor_user_id String?  @db.Uuid
+  target_type   String?  @db.Text
+  target_id     String?  @db.Uuid
+  payload       Json?
+  ip            String?  @db.Text
+  user_agent    String?  @db.Text
+  created_at    DateTime @default(now()) @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actor_user_id], references: [id])
+
+  @@index([actor_user_id, created_at(sort: Desc)])
+  @@index([target_type, target_id, created_at(sort: Desc)])
+  @@map("audit_events")
+}

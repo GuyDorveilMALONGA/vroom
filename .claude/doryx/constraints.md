@@ -30,3 +30,13 @@
 - Pas de mutation admin directe en DB.
 - Backups chiffres et restore teste.
 
+## Auth et secrets
+
+- OTP jamais stocke en clair.
+- Refresh token jamais stocke en clair.
+- Logs et AuditEvent ne doivent jamais contenir OTP, refresh token, secret, ni telephone complet.
+- Les payloads audit auth publics peuvent contenir `phone_last4`, `reason`, `attempt_count` et `user_type` si connu.
+- Refresh token v0 = selector public + secret random : lookup par `token_id`, verification par hash du secret.
+- Refresh rotation atomique : un ancien refresh token ne peut emettre qu'un seul nouveau couple access/refresh.
+- Admin seed explicite et idempotent, jamais automatique au demarrage de l'app.
+

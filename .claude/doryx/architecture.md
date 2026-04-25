@@ -53,6 +53,20 @@ backend/
 - Les evenements internes passent d'abord par une table outbox.
 - Pas de cache ou broker tant que Postgres suffit.
 
+## Identity/Auth v0
+
+Le module Identity porte l'auth phone-first, les profils user de base et les tokens. L'envoi SMS est isole dans `infra/sms` afin de permettre un mock local puis un provider Senegal sans changer le domaine.
+
+Les refresh tokens suivent un pattern selector/secret :
+
+```text
+client token: rt_<token_id>.<secret_random_256bits>
+db lookup:    token_id
+db verify:    argon2id(secret_random) == secret_hash
+```
+
+Ce pattern evite le scan de tokens par user et garde le secret non stocke. La rotation est atomique via une revoke conditionnelle, afin qu'un token deja utilise ne puisse pas produire deux nouveaux refresh tokens en cas de requetes concurrentes.
+
 ## Sources
 
 Voir `docs/03-product-architecture.md` et `docs/05-spec-tech-v0.md`.
